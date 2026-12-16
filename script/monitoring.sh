@@ -121,3 +121,32 @@ if awk -v val="$current_load" -v max="$load_avg_threshold" 'BEGIN { exit !(val >
 else
 	log "INFO" "Normal Load Average: ${current_load}, Load Threshold: ${load_avg_threshold}"
 fi
+
+
+# Service check
+failed_services=()
+missing_services=()
+
+service_check() {
+	local svc
+	failed_services=()
+	missing_services=()
+
+	for svc in "${services[@]}"; do
+		if ! systemctl cat "$svc" >/dev/null 2>&1; then
+			log "ERROR" "$svc is not installed"
+			missing_services+=("$svc")
+		elif systemctl is-active --quiet "$svc"; then
+			log "INFO" "$svc is running"
+		else
+			log "WARN" "$svc is not running"
+			failed_services+=("$svc")
+		fi
+	done
+
+	if [[ ${#missing_services[@]} -gt 0 ]]; then
+		log "ERROR" "Missing services in config: ${missing_services[*]}"
+	fi
+}
+
+service_check
