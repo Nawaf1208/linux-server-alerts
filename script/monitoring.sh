@@ -77,3 +77,47 @@ if [[ "$current_mem" -gt "$mem_threshold" ]]; then
 else
 	log "INFO" "Normal Mem Usage: ${current_mem}%, Mem Threshold: ${mem_threshold}%"
 fi
+
+
+# Disk Usage
+disk_usage() {
+	local disk
+	# DISK% (/); -P keeps output on one line; $5=use; strip '%' and prevent set -e
+	disk="$(LC_ALL=C df -P / | awk 'NR==2 {gsub(/%/, "", $5); print $5}' || true)"
+	echo "$disk"
+}
+
+current_disk="$(disk_usage)"
+
+if [[ ! "$current_disk" =~ ^[0-9]+$ ]]; then
+	log "ERROR" "Could not read Disk Usage"
+	exit 1
+fi
+
+if [[ "$current_disk" -gt "$disk_threshold" ]]; then
+	log "WARN" "High Disk Usage: ${current_disk}%, Disk Threshold: ${disk_threshold}%"
+else
+	log "INFO" "Normal Disk Usage: ${current_disk}%, Disk Threshold: ${disk_threshold}%"
+fi
+
+
+# Load Avg Usage
+load_avg_usage() {
+	local load
+	# 1-min load avg from /proc/loadavg ($1) to catch spikes early; prevents set -e
+	load="$(LC_ALL=C awk '{if ($1 ~ /^[0-9.]+$/) printf "%.2f\n", $1}' /proc/loadavg 2>/dev/null || true)"
+	echo "$load"
+}
+
+current_load="$(load_avg_usage)"
+
+if [[ ! "$current_load" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+	log "ERROR" "Could not read Load Usage"
+	exit 1
+fi
+
+if awk -v val="$current_load" -v max="$load_avg_threshold" 'BEGIN { exit !(val > max) }'; then
+	log "WARN" "High Load Average: ${current_load}, Load Threshold: ${load_avg_threshold}"
+else
+	log "INFO" "Normal Load Average: ${current_load}, Load Threshold: ${load_avg_threshold}"
+fi
