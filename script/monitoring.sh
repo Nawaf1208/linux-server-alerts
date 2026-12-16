@@ -15,7 +15,6 @@ mkdir -p "$log_dir"
 touch "$log_file"
 
 
-# Log function
 log() {
 	local level="$1"
 	local message="$2"
@@ -36,5 +35,45 @@ fi
 source "$conf_file"
 
 
-# Soon to be removed
-log "INFO" "Config loaded: CPU=${cpu_threshold}% MEM=${mem_threshold}% DISK=${disk_threshold}% LOAD=${load_avg_threshold}"
+# CPU usage
+cpu_usage() {
+	local cpu
+	# CPU% (100 - idle) from 2nd snap; split commas/spaces for "ni,100.0", use $(NF-1) to skip space before "id,", prevent set -e
+	cpu="$(LC_ALL=C top -bn2 -d 0.5 | grep -i "^%cpu" | tail -n 1 | awk -F'id,' '{print $1}' | awk -F'[, ]+' '{if ($(NF-1) ~ /^[0-9.]+$/) printf "%.0f\n", 100 - $(NF-1)}' || true)"
+	echo "$cpu"
+}
+
+current_cpu="$(cpu_usage)"
+
+if [[ ! "$current_cpu" =~ ^[0-9]+$ ]]; then
+	log "ERROR" "Could not read CPU Usage"
+	exit 1
+fi
+
+if [[ "$current_cpu" -gt "$cpu_threshold" ]]; then
+	log "WARN" "High CPU Usage: ${current_cpu}%, CPU Threshold: ${cpu_threshold}%"
+else
+	log "INFO" "Normal CPU Usage: ${current_cpu}%, CPU Threshold: ${cpu_threshold}%"
+fi
+
+
+# Mem Usage
+mem_usage() {
+	local mem
+	# MEM% (total - available / total) from $2=total and $7=available; prevent zero-division and set -e
+	mem="$(LC_ALL=C free -m | awk '/^Mem:/ {if ($2 > 0 && $7 ~ /^[0-9]+$/) printf "%.0f\n", (($2 - $7) / $2) * 100}' || true)"
+	echo "$mem"
+}
+
+current_mem="$(mem_usage)"
+
+if [[ ! "$current_mem" =~ ^[0-9]+$ ]]; then
+	log "ERROR" "Could not read Mem Usage"
+	exit 1
+fi
+
+if [[ "$current_mem" -gt "$mem_threshold" ]]; then
+	log "WARN" "High Mem Usage: ${current_mem}%, Mem Threshold: ${mem_threshold}%"
+else
+	log "INFO" "Normal Mem Usage: ${current_mem}%, Mem Threshold: ${mem_threshold}%"
+fi
