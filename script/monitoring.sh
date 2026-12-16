@@ -75,6 +75,8 @@ else
 	log "WARN" "Environment file missing: $env_file, Alerts can't be sent"
 fi
 
+
+# Slack Alert Sent
 slack_alert() {
 	local subject="$1"
 	local message="$2"
@@ -100,6 +102,49 @@ slack_alert() {
 }
 
 
+# Gmail Alert Sent
+gmail_alert() {
+	local subject="$1"
+	local message="$2"
+	local host
+	host=$(hostname)
+
+	if [[ -z "${gmail_from:-}" || -z "${gmail_to:-}" || -z "${gmail_app_pw:-}" ]]; then
+		log "WARN" "Gmail credentials not set, skipping gmail alert"
+		return 0
+	fi
+
+	# Strips all \r and \n characters from $SUBJECT
+	local clean_subject="${subject//[$'\r\n']/ }"
+
+	local gmail_data
+	gmail_data="$(printf '%s\n' \
+		"From: $gmail_from" \
+		"To: $gmail_to" \
+		"Subject: [$host] $clean_subject" \
+		"" \
+		"$message")"
+
+	if curl -sf --max-time 15 \
+		--url "smtps://smtp.gmail.com:465" \
+		--mail-from "$gmail_from" \
+		--mail-rcpt "$gmail_to" \
+		--user "$gmail_from:$gmail_app_pw" \
+		--upload-file - <<< "$gmail_data" > /dev/null; then
+		log "INFO" "Gmail alert sent: $clean_subject"
+	else
+		log "ERROR" "Failed to send gmail alert: $clean_subject"
+	fi
+}
+
+send_alert() {
+	local subject="$1"
+	local message="$2"
+
+	slack_alert "$subject" "$message"
+	gmail_alert "$subject" "$message"
+}
+
 # CPU usage
 cpu_usage() {
 	local cpu
@@ -119,7 +164,7 @@ elif [[ "$current_cpu" -gt "$cpu_threshold" ]]; then
 	cpu_count="$(consecutive_check "cpu" "bad")"
 	if [[ "$cpu_count" -eq "$consecutive_checks" ]]; then
 		log "ALERT" "CPU usage has exceeded ${cpu_threshold}% for ${consecutive_checks} consecutive runs (Current: ${current_cpu}%)"
-		slack_alert "High CPU" "CPU usage at ${current_cpu}% (threshold: ${cpu_threshold}%)"
+		send_alert "High CPU" "CPU usage at ${current_cpu}% (threshold: ${cpu_threshold}%)"
 	fi
 else
 	log "INFO" "Normal CPU Usage: ${current_cpu}%, CPU Threshold: ${cpu_threshold}%"
@@ -146,7 +191,7 @@ elif [[ "$current_mem" -gt "$mem_threshold" ]]; then
 	mem_count="$(consecutive_check "memory" "bad")"
 	if [[ "$mem_count" -eq "$consecutive_checks" ]]; then
 		log "ALERT" "Memory usage has exceeded ${mem_threshold}% for ${consecutive_checks} consecutive runs (Current: ${current_mem}%)"
-		slack_alert "High Memory" "Memory usage at ${current_mem}% (threshold: ${mem_threshold}%)"
+		send_alert "High Memory" "Memory usage at ${current_mem}% (threshold: ${mem_threshold}%)"
 	fi
 else
 	log "INFO" "Normal Mem Usage: ${current_mem}%, Mem Threshold: ${mem_threshold}%"
@@ -172,7 +217,7 @@ elif [[ "$current_disk" -gt "$disk_threshold" ]]; then
 	disk_count="$(consecutive_check "disk" "bad")"
 	if [[ "$disk_count" -eq "$consecutive_checks" ]]; then
 		log "ALERT" "Disk usage has exceeded ${disk_threshold}% for ${consecutive_checks} consecutive runs (Current: ${current_disk}%)"
-		slack_alert "High Disk" "Disk usage at ${current_disk}% (threshold: ${disk_threshold}%)"
+		send_alert "High Disk" "Disk usage at ${current_disk}% (threshold: ${disk_threshold}%)"
 	fi
 else
 	log "INFO" "Normal Disk Usage: ${current_disk}%, Disk Threshold: ${disk_threshold}%"
@@ -198,7 +243,7 @@ elif awk -v val="$current_load" -v max="$load_avg_threshold" 'BEGIN { exit !(val
 	load_count="$(consecutive_check "load" "bad")"
 	if [[ "$load_count" -eq "$consecutive_checks" ]]; then
 		log "ALERT" "Load average has exceeded ${load_avg_threshold} for ${consecutive_checks} consecutive runs (Current: ${current_load})"
-		slack_alert "High Load Average" "Load average at ${current_load} (threshold: ${load_avg_threshold})"
+		send_alert "High Load Average" "Load average at ${current_load} (threshold: ${load_avg_threshold})"
 	fi
 else
 	log "INFO" "Normal Load Average: ${current_load}, Load Threshold: ${load_avg_threshold}"
@@ -242,7 +287,7 @@ if [[ ${#failed_services[@]} -gt 0 ]]; then
 		svc_count="$(consecutive_check "service_${svc}" "bad")"
 		if [[ "$svc_count" -eq "$consecutive_checks" ]]; then
 			log "ALERT" "Service '$svc' has been down for ${consecutive_checks} consecutive runs"
-			slack_alert "Service Down" "Service '${svc}' down"
+			send_alert "Service Down" "Service '${svc}' down"
 		fi
 	done
 fi
